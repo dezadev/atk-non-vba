@@ -187,7 +187,7 @@ class VideoAudioMergerTests(TestCase):
         with patch.object(merger, "find_ytdlp_command", return_value=["yt-dlp"]), patch.object(
             merger, "find_youtube_js_runtime", return_value=None
         ):
-            with self.assertRaisesRegex(ValueError, "memerlukan Deno 2.3+ atau Node.js 22+"):
+            with self.assertRaisesRegex(ValueError, r"memerlukan Deno 2\.3\+ atau Node\.js 22\+"):
                 app._build_playlist_download_commands()
 
     def test_parse_youtube_playlist_items_returns_individual_entries(self):
