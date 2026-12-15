@@ -70,13 +70,14 @@ python video_audio_merger.py --mode production
 ### Prasyarat
 
 1. Install Python 3.14 atau versi lebih baru.
-2. Install dependensi Python lokal:
+2. Install dependensi Python lokal. Ini juga memasang yt-dlp beserta paket EJS untuk challenge JavaScript YouTube:
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-3. Install FFmpeg dan pastikan perintah berikut bisa dijalankan dari terminal:
+3. Install [Deno 2.3](https://docs.deno.com/runtime/getting_started/installation/) atau lebih baru (disarankan), atau [Node.js 22](https://nodejs.org/en/download/) atau lebih baru, lalu pastikan perintahnya tersedia di `PATH`. yt-dlp memerlukan runtime JavaScript dan paket EJS untuk dukungan penuh YouTube.
+4. Install FFmpeg dan pastikan perintah berikut bisa dijalankan dari terminal:
 
 ```bash
 ffmpeg -version
@@ -85,11 +86,13 @@ ffprobe -version
 
 `ffprobe` digunakan untuk membaca durasi media. Aplikasi tetap bisa berjalan tanpa `ffprobe`, tetapi informasi durasi tidak akan tampil.
 
-4. Untuk fitur download playlist YouTube, install `yt-dlp` dan pastikan perintah berikut bisa dijalankan dari terminal:
+5. Untuk memeriksa yt-dlp, jalankan:
 
 ```bash
-yt-dlp --version
+python -m yt_dlp --version
 ```
+
+Aplikasi menjalankan modul yt-dlp dari Python aktif jika tersedia, lalu memakai executable `yt-dlp` dari `PATH` sebagai fallback.
 
 > Catatan offline: fitur penggabungan file lokal berjalan tanpa koneksi internet. Fitur YouTube tetap membutuhkan koneksi internet saat mengambil metadata atau mengunduh video/audio.
 
