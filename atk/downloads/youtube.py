@@ -2,19 +2,47 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 from atk.models import DownloadItem
 
 
-def build_youtube_playlist_command(yt_dlp: str, url: str, output_dir: Path, media_format: str) -> list[str]:
+def _command_prefix(yt_dlp: str | Sequence[str]) -> list[str]:
+    return [yt_dlp] if isinstance(yt_dlp, str) else list(yt_dlp)
+
+
+def _runtime_args(js_runtime: str | None) -> list[str]:
+    return ["--js-runtimes", js_runtime] if js_runtime else []
+
+
+def build_youtube_playlist_command(
+    yt_dlp: str | Sequence[str],
+    url: str,
+    output_dir: Path,
+    media_format: str,
+    *,
+    js_runtime: str | None = None,
+) -> list[str]:
     clean_url = url.strip()
     if not clean_url:
         raise ValueError("URL playlist YouTube belum diisi.")
     download_dir = output_dir.expanduser().resolve()
     if not download_dir.is_dir():
         raise ValueError(f"Folder download tidak ditemukan: {download_dir}")
-    command = [yt_dlp, "--yes-playlist", "--ignore-errors", "--newline", "--progress-template", "download:%(progress._percent_str)s", "-P", str(download_dir), "-o", "%(playlist_index|)s-%(title).200B.%(ext)s"]
+    command = [
+        *_command_prefix(yt_dlp),
+        *_runtime_args(js_runtime),
+        "--yes-playlist",
+        "--ignore-errors",
+        "--newline",
+        "--progress-template",
+        "download:%(progress._percent_str)s",
+        "-P",
+        str(download_dir),
+        "-o",
+        "%(playlist_index|)s-%(title).200B.%(ext)s",
+    ]
     if media_format == "audio":
         command.extend(["-x", "--audio-format", "mp3", "--audio-quality", "0"])
     elif media_format == "video":
@@ -24,17 +52,34 @@ def build_youtube_playlist_command(yt_dlp: str, url: str, output_dir: Path, medi
     return [*command, clean_url]
 
 
-def build_youtube_item_command(yt_dlp: str, url: str, output_dir: Path, media_format: str) -> list[str]:
-    command = build_youtube_playlist_command(yt_dlp, url, output_dir, media_format)
-    command[1] = "--no-playlist"
+def build_youtube_item_command(
+    yt_dlp: str | Sequence[str],
+    url: str,
+    output_dir: Path,
+    media_format: str,
+    *,
+    js_runtime: str | None = None,
+) -> list[str]:
+    command = build_youtube_playlist_command(
+        yt_dlp, url, output_dir, media_format, js_runtime=js_runtime
+    )
+    command[command.index("--yes-playlist")] = "--no-playlist"
     return command
 
 
-def build_youtube_playlist_probe_command(yt_dlp: str, url: str) -> list[str]:
+def build_youtube_playlist_probe_command(
+    yt_dlp: str | Sequence[str], url: str, *, js_runtime: str | None = None
+) -> list[str]:
     clean_url = url.strip()
     if not clean_url:
         raise ValueError("URL playlist YouTube belum diisi.")
-    return [yt_dlp, "--flat-playlist", "--dump-single-json", clean_url]
+    return [
+        *_command_prefix(yt_dlp),
+        *_runtime_args(js_runtime),
+        "--flat-playlist",
+        "--dump-single-json",
+        clean_url,
+    ]
 
 
 def parse_youtube_playlist_items(metadata_json: str) -> list[DownloadItem]:

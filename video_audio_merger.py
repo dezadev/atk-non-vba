@@ -57,6 +57,7 @@ from atk.media.pairing import (
 from atk.models import DownloadItem, MediaInfo, MediaPair, PairMergeJob
 
 
+from atk.tools import find_ytdlp_command, find_youtube_js_runtime
 from atk.web.assets import load_asset
 
 
@@ -339,12 +340,14 @@ class MergerApp:
         missing: list[str] = []
         if not find_tool("ffmpeg"):
             missing.append("ffmpeg")
-        if not find_tool("yt-dlp"):
-            missing.append("yt-dlp")
+        if not find_ytdlp_command():
+            missing.append("yt-dlp (jalankan pip install -r requirements.txt)")
+        if not find_youtube_js_runtime():
+            missing.append("Deno 2.3+ atau Node.js 22+ untuk dukungan YouTube")
         if missing:
             tools = ", ".join(missing)
-            messagebox.showwarning("Tool belum ditemukan", f"Install {tools} dan pastikan tersedia di PATH.")
-            self.status.set(f"Tool belum ditemukan di PATH: {tools}.")
+            messagebox.showwarning("Komponen belum siap", f"Pasang komponen berikut: {tools}.")
+            self.status.set(f"Komponen belum siap: {tools}.")
 
     def _choose_video(self) -> None:
         self._add_video_files()
@@ -442,13 +445,24 @@ class MergerApp:
         threading.Thread(target=self._load_playlist_items, args=(command,), daemon=True).start()
 
     def _build_playlist_probe_command(self) -> list[str]:
-        yt_dlp = find_tool("yt-dlp")
+        yt_dlp = find_ytdlp_command()
         if not yt_dlp:
-            raise ValueError("yt-dlp tidak ditemukan di PATH.")
-        return build_youtube_playlist_probe_command(yt_dlp, self.playlist_url.get())
+            raise ValueError("yt-dlp belum terpasang. Jalankan: pip install -r requirements.txt")
+        js_runtime = find_youtube_js_runtime()
+        if not js_runtime:
+            raise ValueError(
+                "YouTube memerlukan Deno 2.3+ atau Node.js 22+ yang tersedia di PATH."
+            )
+        return build_youtube_playlist_probe_command(
+            yt_dlp, self.playlist_url.get(), js_runtime=js_runtime
+        )
 
     def _load_playlist_items(self, command: list[str]) -> None:
-        result = run_command(command)
+        try:
+            result = run_command(command)
+        except OSError as exc:
+            self.log_queue.put(f"GAGAL::Tidak dapat menjalankan yt-dlp: {exc}")
+            return
         if result.returncode != 0:
             error = result.stderr.strip() or result.stdout.strip() or "yt-dlp gagal membaca playlist."
             self.log_queue.put(f"GAGAL::{error}")
@@ -530,17 +544,35 @@ class MergerApp:
         threading.Thread(target=self._run_playlist_downloads, args=(commands,), daemon=True).start()
 
     def _build_playlist_download_commands(self) -> list[tuple[DownloadItem, list[str]]]:
-        yt_dlp = find_tool("yt-dlp")
+        yt_dlp = find_ytdlp_command()
         if not yt_dlp:
-            raise ValueError("yt-dlp tidak ditemukan di PATH.")
+            raise ValueError("yt-dlp belum terpasang. Jalankan: pip install -r requirements.txt")
+        js_runtime = find_youtube_js_runtime()
+        if not js_runtime:
+            raise ValueError(
+                "YouTube memerlukan Deno 2.3+ atau Node.js 22+ yang tersedia di PATH."
+            )
         items = self._queued_download_items()
         if not items:
             url = self.playlist_url.get().strip()
-            items = [DownloadItem(title=url, url=url)]
+            if not url:
+                raise ValueError("Tambahkan URL atau muat playlist terlebih dahulu.")
+            command = build_youtube_playlist_command(
+                yt_dlp,
+                url,
+                Path(self.download_dir.get()),
+                self.download_format.get(),
+                js_runtime=js_runtime,
+            )
+            return [(DownloadItem(title=url, url=url), command)]
         commands: list[tuple[DownloadItem, list[str]]] = []
         for item in items:
             command = build_youtube_item_command(
-                yt_dlp, item.url, Path(self.download_dir.get()), self.download_format.get()
+                yt_dlp,
+                item.url,
+                Path(self.download_dir.get()),
+                self.download_format.get(),
+                js_runtime=js_runtime,
             )
             commands.append((item, command))
         return commands
@@ -662,13 +694,17 @@ class MergerApp:
             startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         return_code = 1
         output_lines: list[str] = []
-        process = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            startupinfo=startupinfo,
-        )
+        try:
+            process = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                startupinfo=startupinfo,
+            )
+        except OSError as exc:
+            self.log_queue.put(f"GAGAL::Tidak dapat menjalankan yt-dlp: {exc}")
+            return False
         assert process.stdout is not None
         for line in process.stdout:
             stripped = line.strip()
@@ -794,9 +830,15 @@ class WebMergerApp:
         self._check_tools()
 
     def _check_tools(self) -> None:
-        missing = [tool for tool in ("ffmpeg", "yt-dlp") if not find_tool(tool)]
+        missing = []
+        if not find_tool("ffmpeg"):
+            missing.append("ffmpeg")
+        if not find_ytdlp_command():
+            missing.append("yt-dlp (pip install -r requirements.txt)")
+        if not find_youtube_js_runtime():
+            missing.append("Deno 2.3+ atau Node.js 22+ untuk dukungan YouTube")
         if missing:
-            self.status = "Tool belum ditemukan di PATH: " + ", ".join(missing)
+            self.status = "Komponen belum siap: " + ", ".join(missing)
             self._add_log(self.status)
 
     def state(self) -> dict[str, Any]:
@@ -961,7 +1003,11 @@ class WebMergerApp:
     _build_playlist_probe_command = MergerApp._build_playlist_probe_command
 
     def _load_playlist_items(self, command: list[str]) -> None:
-        result = run_command(command)
+        try:
+            result = run_command(command)
+        except OSError as exc:
+            self._fail(f"Tidak dapat menjalankan yt-dlp: {exc}")
+            return
         if result.returncode != 0:
             self._fail(result.stderr.strip() or result.stdout.strip() or "yt-dlp gagal membaca playlist.")
             return

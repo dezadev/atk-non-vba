@@ -105,6 +105,18 @@ class VideoAudioMergerTests(TestCase):
         self.assertIn("bv*+ba/b", command)
         self.assertEqual(command[-1], "https://www.youtube.com/playlist?list=abc")
 
+    def test_build_youtube_playlist_command_accepts_python_module_and_js_runtime(self):
+        command = merger.build_youtube_playlist_command(
+            ["python", "-m", "yt_dlp"],
+            "https://www.youtube.com/playlist?list=abc",
+            Path("."),
+            "video",
+            js_runtime="deno",
+        )
+
+        self.assertEqual(command[:5], ["python", "-m", "yt_dlp", "--js-runtimes", "deno"])
+        self.assertIn("--yes-playlist", command)
+
     def test_build_youtube_playlist_command_builds_audio_download(self):
         command = merger.build_youtube_playlist_command(
             "yt-dlp",
@@ -139,12 +151,44 @@ class VideoAudioMergerTests(TestCase):
         app.download_dir = FakeVar(".")
         app.download_format = FakeVar("audio")
 
-        with patch.object(merger, "find_tool", return_value="yt-dlp"):
+        with patch.object(merger, "find_ytdlp_command", return_value=["python", "-m", "yt_dlp"]), patch.object(
+            merger, "find_youtube_js_runtime", return_value="deno"
+        ):
             commands = app._build_playlist_download_commands()
 
         self.assertEqual([item.title for item, _ in commands], ["Song One", "Song Two"])
         self.assertTrue(all("--no-playlist" in command for _, command in commands))
         self.assertTrue(all("--audio-format" in command for _, command in commands))
+
+    def test_build_playlist_download_commands_downloads_playlist_when_queue_is_empty(self):
+        app = merger.MergerApp.__new__(merger.MergerApp)
+        app.download_queue_items = []
+        app.playlist_url = FakeVar("https://www.youtube.com/playlist?list=abc")
+        app.download_dir = FakeVar(".")
+        app.download_format = FakeVar("video")
+
+        with patch.object(merger, "find_ytdlp_command", return_value=["python", "-m", "yt_dlp"]), patch.object(
+            merger, "find_youtube_js_runtime", return_value="deno"
+        ):
+            commands = app._build_playlist_download_commands()
+
+        self.assertEqual(len(commands), 1)
+        self.assertIn("--yes-playlist", commands[0][1])
+        self.assertNotIn("--no-playlist", commands[0][1])
+        self.assertEqual(commands[0][1][:5], ["python", "-m", "yt_dlp", "--js-runtimes", "deno"])
+
+    def test_build_playlist_download_commands_explains_missing_javascript_runtime(self):
+        app = merger.MergerApp.__new__(merger.MergerApp)
+        app.download_queue_items = []
+        app.playlist_url = FakeVar("https://www.youtube.com/playlist?list=abc")
+        app.download_dir = FakeVar(".")
+        app.download_format = FakeVar("video")
+
+        with patch.object(merger, "find_ytdlp_command", return_value=["yt-dlp"]), patch.object(
+            merger, "find_youtube_js_runtime", return_value=None
+        ):
+            with self.assertRaisesRegex(ValueError, r"memerlukan Deno 2\.3\+ atau Node\.js 22\+"):
+                app._build_playlist_download_commands()
 
     def test_parse_youtube_playlist_items_returns_individual_entries(self):
         items = merger.parse_youtube_playlist_items(
