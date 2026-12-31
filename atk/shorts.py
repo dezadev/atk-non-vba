@@ -107,6 +107,8 @@ class OpenAIShortsService:
         if not 1 <= clip_count <= 20:
             raise ValueError("Jumlah klip harus antara 1 sampai 20.")
         keywords = [word.strip()[:80] for word in keywords if word.strip()][:20]
+        self.progress("Memeriksa API key OpenAI...")
+        self._validate_api_key()
         self.progress("Memeriksa metadata dan durasi video...")
         ytdlp = find_ytdlp_command()
         if not ytdlp:
@@ -192,6 +194,16 @@ class OpenAIShortsService:
             "work_dir": str(work_dir),
             "candidates": selected,
         }
+
+    def _validate_api_key(self) -> None:
+        try:
+            from openai import OpenAI
+        except ImportError as exc:
+            raise RuntimeError("Paket openai belum terpasang. Jalankan pip install -r requirements.txt.") from exc
+        try:
+            OpenAI(api_key=self.api_key, timeout=60, max_retries=1).models.retrieve(OPENAI_MODEL)
+        except Exception as exc:
+            raise RuntimeError("API key atau akses model OpenAI tidak valid: " + _clean_error(str(exc))) from exc
 
     def _analyze_segment(
         self, segment_path: Path, offset: float, duration: float, keywords: list[str]
