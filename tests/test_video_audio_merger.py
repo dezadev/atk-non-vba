@@ -276,6 +276,14 @@ class VideoAudioMergerTests(TestCase):
             self.assertIn("log-0", content)
             self.assertIn("log-599", content)
 
+    def test_openai_api_key_is_never_returned_in_application_state(self):
+        app = merger.WebMergerApp("production")
+        app.openai_api_key = "sk-private-test-secret"
+        state = app.state()
+        self.assertTrue(state["short_video"]["api_key_configured"])
+        self.assertNotIn("sk-private-test-secret", repr(state))
+        self.assertNotIn("openai_api_key", state["short_video"])
+
     def test_web_failure_saves_a_log_backup(self):
         app = merger.WebMergerApp.__new__(merger.WebMergerApp)
         app.lock = Lock()
@@ -302,6 +310,9 @@ class VideoAudioMergerTests(TestCase):
         self.assertIn('/static/style.css', merger.WEB_INDEX_HTML)
         self.assertIn('onclick="copyLog()"', merger.WEB_INDEX_HTML)
         self.assertIn("async function copyLog()", merger.WEB_APP_JS)
+        self.assertIn('data-tab="shorts"', merger.WEB_INDEX_HTML)
+        self.assertIn("async function analyzeShortVideo()", merger.WEB_APP_JS)
+        self.assertIn("short-candidate", merger.load_asset("style.css"))
 
     def test_pair_output_paths_use_video_names_and_avoid_collisions(self):
         pairs = [

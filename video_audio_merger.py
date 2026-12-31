@@ -8,6 +8,7 @@ and Indonesian-language for easy local use.
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
 import queue
@@ -92,6 +93,17 @@ from atk.models import DownloadItem, MediaInfo, MediaPair, PairMergeJob
 
 
 from atk.tools import ensure_recent_ytdlp, find_ytdlp_command, find_youtube_js_runtime
+from atk.credentials import (
+    delete_openai_api_key as delete_saved_openai_api_key,
+    load_openai_api_key,
+    save_openai_api_key as store_openai_api_key,
+)
+from atk.shorts import (
+    OpenAIShortsService,
+    cleanup_work_directory,
+    export_short_clips,
+    validate_youtube_url,
+)
 from atk.web.assets import load_asset
 
 
@@ -927,7 +939,23 @@ class WebMergerApp:
         self.progress = 0.0
         self.logs: list[str] = []
         self.lock = threading.Lock()
+        self.openai_api_key = load_openai_api_key()
+        self.short_output_dir = SimpleVar(str(Path.home() / "Downloads" / "VideoPendek"))
+        self.short_video: dict[str, Any] = {
+            "status": "idle",
+            "message": "",
+            "candidates": [],
+            "title": "",
+            "duration": 0,
+        }
+        self.short_work_dir: str | None = None
+        self.short_source_path: str | None = None
+        self.short_analysis_id = ""
         self._check_tools()
+        atexit.register(self._cleanup_shorts_workspace)
+
+    def _cleanup_shorts_workspace(self) -> None:
+        cleanup_work_directory(self.short_work_dir)
 
     def _check_tools(self) -> None:
         missing = []
@@ -959,6 +987,13 @@ class WebMergerApp:
                 "status": self.status,
                 "progress": self.progress,
                 "log": self.logs[-250:],
+                "short_video": {
+                    **self.short_video,
+                    "analysis_id": self.short_analysis_id,
+                    "api_key_configured": bool(self.openai_api_key),
+                    "output_dir": self.short_output_dir.get(),
+                    "candidates": [dict(item) for item in self.short_video.get("candidates", [])],
+                },
             }
 
     def add_media(self, kind: str, paths: Sequence[str]) -> None:
@@ -1226,6 +1261,126 @@ class WebMergerApp:
         with self.lock:
             self.progress = round(percent, 1)
 
+
+    def save_openai_key(self, key: str) -> None:
+        store_openai_api_key(key)
+        with self.lock:
+            self.openai_api_key = key.strip()
+        self._add_log("OpenAI API key tersimpan di Windows Credential Manager.")
+
+    def clear_openai_key(self) -> None:
+        delete_saved_openai_api_key()
+        with self.lock:
+            self.openai_api_key = None
+        self._add_log("OpenAI API key dihapus dari Windows Credential Manager.")
+
+    def analyze_shorts(self, url: str, clip_count: int, keywords: str | Sequence[str]) -> None:
+        clean_url = validate_youtube_url(url)
+        try:
+            count = int(clip_count)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Jumlah klip harus berupa angka.") from exc
+        if not 1 <= count <= 20:
+            raise ValueError("Jumlah klip harus antara 1 sampai 20.")
+        if isinstance(keywords, str):
+            terms = [term.strip() for term in re.split(r"[,;\n]+", keywords) if term.strip()]
+        else:
+            terms = [str(term).strip() for term in keywords if str(term).strip()]
+        if len(terms) > 20:
+            raise ValueError("Maksimal 20 kata kunci.")
+        with self.lock:
+            api_key = self.openai_api_key
+            if not api_key:
+                raise ValueError("Simpan API key OpenAI sebelum memulai analisis.")
+            if self.short_video.get("status") in ("downloading", "analyzing", "exporting"):
+                raise ValueError("Tunggu proses Video Pendek yang sedang berjalan.")
+            old_work_dir = self.short_work_dir
+            self.short_work_dir = None
+            self.short_source_path = None
+            self.short_analysis_id = ""
+            self.short_video = {
+                "status": "analyzing",
+                "message": "Menyiapkan analisis video...",
+                "candidates": [],
+                "title": "",
+                "duration": 0,
+            }
+        cleanup_work_directory(old_work_dir)
+        threading.Thread(
+            target=self._run_shorts_analysis,
+            args=(api_key, clean_url, count, terms),
+            daemon=True,
+        ).start()
+
+    def _shorts_progress(self, message: str) -> None:
+        with self.lock:
+            self.short_video["message"] = message
+
+    def _run_shorts_analysis(self, api_key: str, url: str, count: int, keywords: list[str]) -> None:
+        service = OpenAIShortsService(api_key, progress=self._shorts_progress)
+        try:
+            result = service.analyze(url, count, keywords)
+            with self.lock:
+                self.short_work_dir = result["work_dir"]
+                self.short_source_path = result["source_path"]
+                self.short_analysis_id = datetime.now().strftime("%Y%m%d%H%M%S%f")
+                self.short_video = {
+                    "status": "ready",
+                    "message": f"Analisis selesai. {len(result['candidates'])} kandidat siap ditinjau.",
+                    "candidates": result["candidates"],
+                    "title": result["title"],
+                    "duration": result["duration"],
+                }
+            self._add_log(f"Analisis momen selesai untuk: {result['title']}")
+        except Exception as exc:
+            cleanup_work_directory(service.work_dir)
+            message = str(exc)[:1200]
+            with self.lock:
+                self.short_video["status"] = "error"
+                self.short_video["message"] = f"Analisis gagal: {message}"
+            self._fail(f"Analisis Video Pendek gagal: {message}")
+
+    def export_shorts(self, ids: Sequence[str], output_dir: str) -> None:
+        selected = [str(item) for item in ids]
+        destination = output_dir.strip()
+        with self.lock:
+            if self.short_video.get("status") != "ready" or not self.short_video.get("candidates"):
+                raise ValueError("Analisis momen belum menghasilkan kandidat.")
+            if not self.short_work_dir or not self.short_source_path:
+                raise ValueError("Sumber video untuk ekspor sudah tidak tersedia. Analisis ulang.")
+            if not selected:
+                raise ValueError("Pilih minimal satu kandidat klip.")
+            if not destination:
+                raise ValueError("Tentukan folder hasil klip.")
+            source_path = self.short_source_path
+            candidates = [dict(item) for item in self.short_video["candidates"]]
+            work_dir = self.short_work_dir
+            self.short_video["status"] = "exporting"
+            self.short_video["message"] = "Mengekspor klip terpilih..."
+            self.short_output_dir.set(destination)
+        threading.Thread(
+            target=self._run_shorts_export,
+            args=(source_path, candidates, selected, destination, work_dir),
+            daemon=True,
+        ).start()
+
+    def _run_shorts_export(
+        self, source_path: str, candidates: list[dict[str, Any]], selected: list[str],
+        output_dir: str, work_dir: str
+    ) -> None:
+        try:
+            outputs = export_short_clips(source_path, candidates, selected, output_dir)
+            with self.lock:
+                self.short_video["status"] = "ready"
+                self.short_video["message"] = f"Berhasil mengekspor {len(outputs)} klip."
+            self._add_log("Klip tersimpan: " + ", ".join(outputs))
+        except Exception as exc:
+            message = str(exc)[:1200]
+            with self.lock:
+                self.short_video["status"] = "ready"
+                self.short_video["message"] = f"Ekspor gagal: {message}"
+            self._fail(f"Ekspor Video Pendek gagal: {message}")
+
     def _add_log(self, message: str) -> None:
         with self.lock:
             self.logs.append(message)
@@ -1281,6 +1436,8 @@ class LocalWebHandler(BaseHTTPRequestHandler):
             self._send(200, load_asset("style.css"), "text/css; charset=utf-8")
         elif path == "/api/state":
             self._json(200, self.app_state.state())
+        elif path == "/short-source":
+            self._send_short_source()
         else:
             self._json(404, {"error": "Halaman tidak ditemukan."})
 
@@ -1324,10 +1481,74 @@ class LocalWebHandler(BaseHTTPRequestHandler):
             app.start_pair_merge(data)
         elif path == "/api/download":
             app.start_download(str(data.get("url", "")), str(data.get("media_format", "video")))
+        elif path == "/api/save_openai_key":
+            app.save_openai_key(str(data.get("key", "")))
+        elif path == "/api/clear_openai_key":
+            app.clear_openai_key()
+        elif path == "/api/analyze_shorts":
+            app.analyze_shorts(
+                str(data.get("url", "")),
+                data.get("clip_count", 5),
+                str(data.get("keywords", "")),
+            )
+        elif path == "/api/export_shorts":
+            app.export_shorts(data.get("ids", []), str(data.get("output_dir", "")))
         else:
             self._json(404, {"error": "Endpoint tidak ditemukan."})
             return
         self._json(200, {"ok": True})
+
+
+    def _send_short_source(self) -> None:
+        source_path = self.app_state.short_source_path
+        if not source_path or not Path(source_path).is_file():
+            self._json(404, {"error": "Sumber video untuk pratinjau tidak tersedia."})
+            return
+        source = Path(source_path)
+        size = source.stat().st_size
+        start, end, status_code = 0, size - 1, 200
+        requested = self.headers.get("Range", "")
+        if requested.startswith("bytes="):
+            try:
+                left, right = requested.removeprefix("bytes=").split(",", 1)[0].split("-", 1)
+                if left:
+                    start = int(left)
+                    end = int(right) if right else size - 1
+                else:
+                    suffix = int(right)
+                    start = max(0, size - suffix)
+                if start < 0 or end < start or start >= size:
+                    raise ValueError
+                end = min(end, size - 1)
+                status_code = 206
+            except (ValueError, TypeError):
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+        length = end - start + 1
+        self.send_response(status_code)
+        import mimetypes
+        content_type = mimetypes.guess_type(source.name)[0] or "application/octet-stream"
+        self.send_header("Content-Type", content_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "no-store")
+        if status_code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        try:
+            with source.open("rb") as file:
+                file.seek(start)
+                remaining = length
+                while remaining:
+                    block = file.read(min(1024 * 1024, remaining))
+                    if not block:
+                        break
+                    self.wfile.write(block)
+                    remaining -= len(block)
+        except (BrokenPipeError, ConnectionResetError):
+            return
 
     def _json(self, code: int, payload: dict[str, Any]) -> None:
         self._send(code, json.dumps(payload), "application/json; charset=utf-8")

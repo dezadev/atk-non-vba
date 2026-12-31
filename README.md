@@ -33,6 +33,9 @@ Pemindahan ini tidak mengubah endpoint, mode default, atau perintah menjalankan 
 - Progress bar saat proses berjalan dan log proses di dalam aplikasi.
 - Download playlist YouTube melalui tab **Download YouTube** menggunakan `yt-dlp`, lengkap dengan pemuatan daftar lagu/video satu per satu, list antrian download, dan list item yang sudah terdownload.
 - Pilihan download playlist sebagai video MP4 terbaik atau audio MP3 saja.
+- Tab **Video Pendek** untuk menganalisis momen dari video YouTube hingga 2 jam menggunakan OpenAI, dengan input API key per pengguna, jumlah klip, dan kata kunci.
+- Kandidat klip menampilkan timestamp, skor perkiraan daya tarik, alasan, dan kata kunci yang cocok. Klip vertikal dipotong dan diekspor secara lokal menggunakan FFmpeg.
+- API key OpenAI disimpan di Windows Credential Manager; segmen video sementara yang dikirim ke OpenAI dijadwalkan kedaluwarsa dan dihapus setelah analisis.
 - Sebelum antrian playlist berjalan, aplikasi memeriksa umur yt-dlp. Versi yang lebih tua dari 90 hari diperbarui ke nightly terbaru (melalui pip untuk instalasi Python, atau mekanisme updater yt-dlp untuk executable mandiri); versi baru diverifikasi sebelum download.
 
 ### Mode Aplikasi
