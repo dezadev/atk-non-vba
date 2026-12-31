@@ -1,4 +1,6 @@
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Lock
 from unittest import TestCase
@@ -27,6 +29,38 @@ class FakeListbox:
 
 
 class VideoAudioMergerTests(TestCase):
+    def test_recent_ytdlp_version_is_not_updated(self):
+        version = merger.datetime.now().strftime("%Y.%m.%d")
+        with (
+            patch.object(merger, "find_ytdlp_command", return_value=[sys.executable, "-m", "yt_dlp"]),
+            patch.object(
+                merger,
+                "run_command",
+                return_value=subprocess.CompletedProcess([], 0, stdout=version + "\n", stderr=""),
+            ) as run,
+        ):
+            self.assertEqual(merger.ensure_recent_ytdlp(), version)
+        run.assert_called_once_with([sys.executable, "-m", "yt_dlp", "--version"])
+
+    def test_stale_ytdlp_version_updates_from_pypi_and_verifies(self):
+        current_version = merger.datetime.now().strftime("%Y.%m.%d")
+        results = [
+            subprocess.CompletedProcess([], 0, stdout="2020.01.01\n", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout="Paket berhasil diperbarui\n", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout=current_version + "\n", stderr=""),
+        ]
+        with (
+            patch.object(merger, "find_ytdlp_command", return_value=[sys.executable, "-m", "yt_dlp"]),
+            patch.object(merger, "run_command", side_effect=results) as run,
+        ):
+            self.assertEqual(merger.ensure_recent_ytdlp(), current_version)
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(
+            run.call_args_list[1].args[0],
+            [sys.executable, "-m", "pip", "install", "--upgrade", "--pre", "yt-dlp[default]"],
+        )
+        self.assertEqual(run.call_args_list[1].kwargs, {"timeout": 300})
+
     def test_display_media_name_uses_filename_only(self):
         self.assertEqual(merger.display_media_name(Path("/tmp/example/video.mp4")), "video.mp4")
         self.assertEqual(merger.display_media_name(r"C:\\Users\\me\\audio.mp3"), "audio.mp3")
