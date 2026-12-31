@@ -5,6 +5,7 @@ import sys
 
 _SERVICE_NAME = "atk-non-vba"
 _OPENAI_USERNAME = "openai-api-key"
+_GEMINI_USERNAME = "gemini-api-key"
 
 
 def _keyring_module():
@@ -44,3 +45,24 @@ def delete_openai_api_key() -> None:
     if keyring.get_password(_SERVICE_NAME, _OPENAI_USERNAME) is None:
         return
     keyring.delete_password(_SERVICE_NAME, _OPENAI_USERNAME)
+
+
+def load_gemini_api_key() -> str | None:
+    try:
+        return _keyring_module().get_password(_SERVICE_NAME, _GEMINI_USERNAME)
+    except Exception:
+        return None
+
+
+def save_gemini_api_key(api_key: str) -> None:
+    cleaned = api_key.strip()
+    if not cleaned:
+        raise ValueError("Masukkan API key Gemini terlebih dahulu.")
+    _keyring_module().set_password(_SERVICE_NAME, _GEMINI_USERNAME, cleaned)
+
+
+def delete_gemini_api_key() -> None:
+    keyring = _keyring_module()
+    if keyring.get_password(_SERVICE_NAME, _GEMINI_USERNAME) is None:
+        return
+    keyring.delete_password(_SERVICE_NAME, _GEMINI_USERNAME)
