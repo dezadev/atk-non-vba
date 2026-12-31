@@ -33,6 +33,7 @@ Pemindahan ini tidak mengubah endpoint, mode default, atau perintah menjalankan 
 - Progress bar saat proses berjalan dan log proses di dalam aplikasi.
 - Download playlist YouTube melalui tab **Download YouTube** menggunakan `yt-dlp`, lengkap dengan pemuatan daftar lagu/video satu per satu, list antrian download, dan list item yang sudah terdownload.
 - Pilihan download playlist sebagai video MP4 terbaik atau audio MP3 saja.
+- Sebelum antrian playlist berjalan, aplikasi memeriksa umur yt-dlp. Versi yang lebih tua dari 90 hari diperbarui ke nightly terbaru (melalui pip untuk instalasi Python, atau mekanisme updater yt-dlp untuk executable mandiri); versi baru diverifikasi sebelum download.
 
 ### Mode Aplikasi
 
