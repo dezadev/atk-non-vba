@@ -116,6 +116,7 @@ class ShortsTests(TestCase):
             patch.object(shorts, "find_ytdlp_command", return_value=["yt-dlp"]),
             patch.object(shorts, "find_youtube_js_runtime", return_value="deno"),
             patch.object(shorts, "_run", side_effect=fake_run),
+            patch.object(shorts.OpenAIShortsService, "_validate_api_key"),
             patch.object(shorts.OpenAIShortsService, "_analyze_segment", side_effect=candidate_sets) as analyze_segment,
         ):
             result = shorts.OpenAIShortsService("sk-test").analyze(
