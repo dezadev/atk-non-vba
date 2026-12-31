@@ -1,4 +1,6 @@
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -220,6 +222,33 @@ class VideoAudioMergerTests(TestCase):
 
         self.assertEqual(items[0], merger.DownloadItem("Song One", "https://www.youtube.com/watch?v=abc"))
         self.assertEqual(items[1], merger.DownloadItem("Song Two", "https://youtu.be/def"))
+
+    def test_backup_error_log_writes_recent_messages_to_unique_file(self):
+        with TemporaryDirectory() as temporary_directory:
+            directory = Path(temporary_directory)
+            backup = merger.backup_error_log(
+                ["loaded", "download started", "HTTP Error 403"],
+                directory=directory,
+            )
+
+            self.assertTrue(backup.is_file())
+            self.assertEqual(backup.parent, directory)
+            content = backup.read_text(encoding="utf-8")
+            self.assertIn("download started", content)
+            self.assertIn("HTTP Error 403", content)
+
+    def test_web_failure_saves_a_log_backup(self):
+        app = merger.WebMergerApp.__new__(merger.WebMergerApp)
+        app.lock = Lock()
+        app.logs = ["download started"]
+        app.status = "running"
+
+        with patch.object(merger, "backup_error_log", return_value=Path("error.log")) as backup:
+            app._fail("HTTP Error 403")
+
+        backup.assert_called_once_with(["download started", "HTTP Error 403"])
+        self.assertIn("Backup log error disimpan: error.log", app.logs)
+        self.assertIn("Proses gagal", app.status)
 
     def test_pywebview_api_does_not_store_window_reference(self):
         api = merger.PyWebViewApi()

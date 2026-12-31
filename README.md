@@ -137,6 +137,10 @@ UI Tkinter lama masih tersedia sebagai fallback bila diperlukan:
 python video_audio_merger.py --legacy-tk
 ```
 
+### Backup Log Error
+
+Jika proses gagal, aplikasi menyimpan salinan hingga 500 baris log terakhir sebagai file `.log` terpisah. Di Windows, file disimpan di `%LOCALAPPDATA%\\ToolkitVideoAudio\\logs`; di macOS/Linux, file disimpan di `~/.local/state/ToolkitVideoAudio/logs` (atau `$XDG_STATE_HOME/ToolkitVideoAudio/logs` jika variabel tersebut diatur). Aplikasi juga menampilkan lokasi backup pada log setelah file berhasil disimpan.
+
 ### Catatan Output
 
 Aplikasi memakai metode cepat dengan concat demuxer untuk banyak file, `-stream_loop` untuk looping audio/video, dan menyalin stream video (`-c:v copy`) pada semua mode, sehingga video tidak di-encode ulang. Hanya audio output yang di-encode ke `aac` 192 kbps agar kompatibel dengan banyak pemutar video. Mode **Ikuti durasi video** akan me-loop audio bila audio lebih pendek, sedangkan mode **Ikuti durasi audio** akan me-loop video bila video lebih pendek. Pada **Gabung per File**, pasangan diproses satu per satu—bukan banyak FFmpeg sekaligus—agar penggunaan CPU dan memori tetap ringan serta kegagalan satu pasangan tidak menghentikan pasangan berikutnya. Agar mode super cepat tetap stabil, gunakan file video dalam urutan dengan codec/resolusi yang kompatibel. Jika file output sudah ada, opsi **Timpa file output jika sudah ada** dapat dimatikan untuk mencegah overwrite.
