@@ -174,13 +174,17 @@ class ShortsTests(TestCase):
             patch.object(shorts, "find_youtube_js_runtime", return_value=None),
             patch.object(shorts, "_run", side_effect=fake_run),
         ):
-            result = shorts.GeminiShortsService("AIza-test-key").analyze("https://youtu.be/abc", 1, ["reaction"])
+            result = shorts.GeminiShortsService("AIza-test-key", model="gemini-4-neon").analyze("https://youtu.be/abc", 1, ["reaction"])
         self.assertEqual(result["candidates"][0]["start_seconds"], 80)
         self.assertEqual(calls["client"]["api_key"], "AIza-test-key")
-        self.assertEqual(calls["interaction"]["model"], shorts.GEMINI_MODEL)
+        self.assertEqual(calls["interaction"]["model"], "gemini-4-neon")
         self.assertEqual(calls["interaction"]["input"][0], {"type": "video", "uri": "https://youtu.be/abc"})
         self.assertNotIn("AIza-test-key", repr(calls["interaction"]))
         shorts.cleanup_work_directory(result["work_dir"])
+
+    def test_gemini_rejects_unlisted_model(self):
+        with self.assertRaisesRegex(ValueError, "model Gemini"):
+            shorts.GeminiShortsService("AIza-test-key", model="not-a-gemini-model")
 
 
 if __name__ == "__main__":

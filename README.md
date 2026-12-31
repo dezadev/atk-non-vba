@@ -33,7 +33,7 @@ Pemindahan ini tidak mengubah endpoint, mode default, atau perintah menjalankan 
 - Progress bar saat proses berjalan dan log proses di dalam aplikasi.
 - Download playlist YouTube melalui tab **Download YouTube** menggunakan `yt-dlp`, lengkap dengan pemuatan daftar lagu/video satu per satu, list antrian download, dan list item yang sudah terdownload.
 - Pilihan download playlist sebagai video MP4 terbaik atau audio MP3 saja.
-- Tab **Video Pendek** untuk menganalisis momen dari video YouTube hingga 2 jam menggunakan Gemini (default) atau OpenAI, dengan API key per pengguna, jumlah klip, dan kata kunci.
+- Tab **Video Pendek** untuk menganalisis momen dari video YouTube hingga 2 jam menggunakan Gemini (default) atau OpenAI. Pengguna dapat memilih model Gemini Helium, Gemini Neon, atau Gemini Carbon, jumlah klip, dan kata kunci.
 - Kandidat klip menampilkan timestamp, skor perkiraan daya tarik, alasan, dan kata kunci yang cocok. Klip vertikal dipotong dan diekspor secara lokal menggunakan FFmpeg.
 - API key Gemini/OpenAI disimpan di Windows Credential Manager. Gemini menganalisis URL video YouTube publik langsung; video lokal 360p dipakai untuk pratinjau dan ekspor. Gemini free tier memiliki batas pemakaian dan kebijakan data berbeda dari paid tier.
 - Sebelum antrian playlist berjalan, aplikasi memeriksa umur yt-dlp. Versi yang lebih tua dari 90 hari diperbarui ke nightly terbaru (melalui pip untuk instalasi Python, atau mekanisme updater yt-dlp untuk executable mandiri); versi baru diverifikasi sebelum download.

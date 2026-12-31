@@ -17,6 +17,7 @@ SEGMENT_SECONDS = 10 * 60
 SEGMENT_OVERLAP_SECONDS = 20
 OPENAI_MODEL = "gpt-6.3-astra"
 GEMINI_MODEL = "gemini-helium"
+GEMINI_MODELS = {"gemini-helium", "gemini-4-neon", "gemini-4-carbon"}
 
 
 def validate_youtube_url(url: str) -> str:
@@ -257,11 +258,14 @@ class OpenAIShortsService:
 class GeminiShortsService:
     """Analyze public YouTube videos through Gemini's direct URL video input."""
 
-    def __init__(self, api_key: str, progress: Callable[[str], None] | None = None) -> None:
+    def __init__(self, api_key: str, progress: Callable[[str], None] | None = None, model: str = GEMINI_MODEL) -> None:
         if not api_key.strip():
             raise ValueError("Masukkan API key Gemini di tab Video Pendek.")
+        if model not in GEMINI_MODELS:
+            raise ValueError("Pilih model Gemini yang tersedia di daftar aplikasi.")
         self.api_key = api_key.strip()
         self.progress = progress or (lambda _message: None)
+        self.model = model
         self.work_dir: str | None = None
 
     def analyze(self, url: str, clip_count: int, keywords: list[str]) -> dict[str, Any]:
@@ -310,7 +314,7 @@ class GeminiShortsService:
         try:
             client = genai.Client(api_key=self.api_key, http_options={"timeout": 900_000})
             response = client.interactions.create(
-                model=GEMINI_MODEL,
+                model=self.model,
                 input=[{"type": "video", "uri": url}, {"type": "text", "text": prompt}],
             )
         except Exception as exc:
