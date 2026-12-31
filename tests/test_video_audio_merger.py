@@ -117,6 +117,29 @@ class VideoAudioMergerTests(TestCase):
         self.assertEqual(command[:5], ["python", "-m", "yt_dlp", "--js-runtimes", "deno"])
         self.assertIn("--yes-playlist", command)
 
+    def test_build_youtube_android_fallback_command_adds_one_client_override(self):
+        command = [
+            "yt-dlp",
+            "--no-playlist",
+            "https://www.youtube.com/watch?v=abc",
+        ]
+
+        fallback = merger.build_youtube_android_fallback_command(command)
+
+        self.assertEqual(
+            fallback[-3:],
+            ["--extractor-args", "youtube:player_client=android", command[-1]],
+        )
+        self.assertEqual(command, [
+            "yt-dlp",
+            "--no-playlist",
+            "https://www.youtube.com/watch?v=abc",
+        ])
+        self.assertEqual(
+            merger.build_youtube_android_fallback_command(fallback),
+            fallback,
+        )
+
     def test_build_youtube_playlist_command_builds_audio_download(self):
         command = merger.build_youtube_playlist_command(
             "yt-dlp",

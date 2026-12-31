@@ -33,6 +33,7 @@ OUTPUT_EXTENSIONS = (("MP4", "*.mp4"), ("MKV", "*.mkv"), ("Semua file", "*.*"))
 
 # Compatibility re-exports keep existing callers and the legacy Tk UI working.
 from atk.downloads.youtube import (
+    build_youtube_android_fallback_command,
     build_youtube_item_command,
     build_youtube_playlist_command,
     build_youtube_playlist_probe_command,
@@ -712,7 +713,15 @@ class MergerApp:
             if stripped:
                 output_lines.append(stripped)
         return_code = process.wait()
-        if return_code == 0:
+        saw_403 = any("403 Forbidden" in line for line in output_lines)
+        already_used_android = "youtube:player_client=android" in command
+        if saw_403 and not already_used_android:
+            self.log_queue.put("LOG::YouTube menolak URL media (HTTP 403); mencoba ulang dengan client Android. Format fallback dapat memiliki resolusi lebih rendah.")
+            self.log_queue.put("PROGRESS::0")
+            return self._run_playlist_download(
+                item, build_youtube_android_fallback_command(command)
+            )
+        if return_code == 0 and not saw_403:
             self.log_queue.put(f"DOWNLOAD_DONE::{json.dumps(item.__dict__)}")
             return True
         error = output_lines[-1] if output_lines else "yt-dlp gagal tanpa pesan."

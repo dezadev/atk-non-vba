@@ -67,6 +67,21 @@ def build_youtube_item_command(
     return command
 
 
+def build_youtube_android_fallback_command(command: Sequence[str]) -> list[str]:
+    """Retry a YouTube command through Android when the selected client gets HTTP 403."""
+    fallback = list(command)
+    if "youtube:player_client=android" in fallback:
+        return fallback
+    if not fallback:
+        raise ValueError("Perintah yt-dlp kosong.")
+    return [
+        *fallback[:-1],
+        "--extractor-args",
+        "youtube:player_client=android",
+        fallback[-1],
+    ]
+
+
 def build_youtube_playlist_probe_command(
     yt_dlp: str | Sequence[str], url: str, *, js_runtime: str | None = None
 ) -> list[str]:
