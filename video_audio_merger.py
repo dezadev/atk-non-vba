@@ -1293,7 +1293,10 @@ class WebMergerApp:
             self.gemini_api_key = None
         self._add_log("Gemini API key dihapus dari Windows Credential Manager.")
 
-    def analyze_shorts(self, url: str, clip_count: int, keywords: str | Sequence[str], provider: str = "gemini") -> None:
+    def analyze_shorts(
+        self, url: str, clip_count: int, keywords: str | Sequence[str],
+        provider: str = "gemini", model: str = "gemini-helium",
+    ) -> None:
         clean_url = validate_youtube_url(url)
         try:
             count = int(clip_count)
@@ -1311,6 +1314,8 @@ class WebMergerApp:
             provider = provider.lower().strip()
             if provider not in ("gemini", "openai"):
                 raise ValueError("Pilih Gemini atau OpenAI sebagai penyedia analisis.")
+            if provider == "gemini" and model not in {"gemini-helium", "gemini-4-neon", "gemini-4-carbon"}:
+                raise ValueError("Pilih model Gemini yang tersedia di daftar aplikasi.")
             api_key = self.gemini_api_key if provider == "gemini" else self.openai_api_key
             if not api_key:
                 raise ValueError(f"Simpan API key {provider.title()} sebelum memulai analisis.")
@@ -1327,11 +1332,12 @@ class WebMergerApp:
                 "title": "",
                 "duration": 0,
                 "provider": provider,
+                "model": model if provider == "gemini" else "OpenAI",
             }
         cleanup_work_directory(old_work_dir)
         threading.Thread(
             target=self._run_shorts_analysis,
-            args=(api_key, clean_url, count, terms, provider),
+            args=(api_key, clean_url, count, terms, provider, model),
             daemon=True,
         ).start()
 
@@ -1339,8 +1345,14 @@ class WebMergerApp:
         with self.lock:
             self.short_video["message"] = message
 
-    def _run_shorts_analysis(self, api_key: str, url: str, count: int, keywords: list[str], provider: str = "gemini") -> None:
-        service = (GeminiShortsService if provider == "gemini" else OpenAIShortsService)(api_key, progress=self._shorts_progress)
+    def _run_shorts_analysis(
+        self, api_key: str, url: str, count: int, keywords: list[str],
+        provider: str = "gemini", model: str = "gemini-helium",
+    ) -> None:
+        if provider == "gemini":
+            service = GeminiShortsService(api_key, progress=self._shorts_progress, model=model)
+        else:
+            service = OpenAIShortsService(api_key, progress=self._shorts_progress)
         try:
             result = service.analyze(url, count, keywords)
             with self.lock:
@@ -1354,6 +1366,7 @@ class WebMergerApp:
                     "title": result["title"],
                     "duration": result["duration"],
                     "provider": provider,
+                    "model": model if provider == "gemini" else "OpenAI",
                 }
             self._add_log(f"Analisis momen selesai untuk: {result['title']}")
         except Exception as exc:
@@ -1519,6 +1532,7 @@ class LocalWebHandler(BaseHTTPRequestHandler):
                 data.get("clip_count", 5),
                 str(data.get("keywords", "")),
                 str(data.get("provider", "gemini")),
+                str(data.get("model", "gemini-helium")),
             )
         elif path == "/api/export_shorts":
             app.export_shorts(data.get("ids", []), str(data.get("output_dir", "")))
