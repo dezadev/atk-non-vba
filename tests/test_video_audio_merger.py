@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import video_audio_merger as merger
+from atk import tools as shared_tools
 
 
 class FakeVar:
@@ -32,9 +33,9 @@ class VideoAudioMergerTests(TestCase):
     def test_recent_ytdlp_version_is_not_updated(self):
         version = merger.datetime.now().strftime("%Y.%m.%d")
         with (
-            patch.object(merger, "find_ytdlp_command", return_value=[sys.executable, "-m", "yt_dlp"]),
+            patch.object(shared_tools, "find_ytdlp_command", return_value=[sys.executable, "-m", "yt_dlp"]),
             patch.object(
-                merger,
+                shared_tools,
                 "run_command",
                 return_value=subprocess.CompletedProcess([], 0, stdout=version + "\n", stderr=""),
             ) as run,
@@ -51,7 +52,7 @@ class VideoAudioMergerTests(TestCase):
         ]
         with (
             patch.object(merger, "find_ytdlp_command", return_value=[sys.executable, "-m", "yt_dlp"]),
-            patch.object(merger, "run_command", side_effect=results) as run,
+            patch.object(shared_tools, "run_command", side_effect=results) as run,
         ):
             self.assertEqual(merger.ensure_recent_ytdlp(), current_version)
         self.assertEqual(run.call_count, 3)
