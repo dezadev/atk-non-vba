@@ -151,6 +151,37 @@ class ShortsTests(TestCase):
         with self.assertRaisesRegex(ValueError, "Pilih minimal satu"):
             shorts.export_short_clips("missing.mp4", [], [], ".")
 
+    def test_gemini_analyzes_public_youtube_uri_and_downloads_local_preview_source(self):
+        calls = {}
+        class FakeInteractions:
+            def create(self, **kwargs):
+                calls["interaction"] = kwargs
+                return SimpleNamespace(output_text='{"candidates":[{"start_seconds":80,"end_seconds":120,"title":"Moment","score":88}]}')
+        class FakeClient:
+            def __init__(self, **kwargs):
+                calls["client"] = kwargs
+                self.interactions = FakeInteractions()
+        fake_genai = SimpleNamespace(Client=FakeClient)
+        def fake_run(command, timeout):
+            if "--dump-single-json" in command:
+                return SimpleNamespace(returncode=0, stdout='{"title":"Public test","duration":7200}', stderr="")
+            template = command[command.index("--output") + 1]
+            Path(template.replace("%(ext)s", "mp4")).write_bytes(b"source")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        with (
+            patch.dict(sys.modules, {"google": SimpleNamespace(genai=fake_genai)}),
+            patch.object(shorts, "find_ytdlp_command", return_value=["yt-dlp"]),
+            patch.object(shorts, "find_youtube_js_runtime", return_value=None),
+            patch.object(shorts, "_run", side_effect=fake_run),
+        ):
+            result = shorts.GeminiShortsService("AIza-test-key").analyze("https://youtu.be/abc", 1, ["reaction"])
+        self.assertEqual(result["candidates"][0]["start_seconds"], 80)
+        self.assertEqual(calls["client"]["api_key"], "AIza-test-key")
+        self.assertEqual(calls["interaction"]["model"], shorts.GEMINI_MODEL)
+        self.assertEqual(calls["interaction"]["input"][0], {"type": "video", "uri": "https://youtu.be/abc"})
+        self.assertNotIn("AIza-test-key", repr(calls["interaction"]))
+        shorts.cleanup_work_directory(result["work_dir"])
+
 
 if __name__ == "__main__":
     import unittest
