@@ -33,6 +33,15 @@ class CredentialTests(TestCase):
             credentials.delete_openai_api_key()
             self.assertIsNone(credentials.load_openai_api_key())
 
+    def test_gemini_key_uses_separate_credential_entry(self):
+        backend = FakeKeyring()
+        with patch.object(credentials, "_keyring_module", return_value=backend):
+            credentials.save_gemini_api_key("AIza-test-key")
+            self.assertEqual(credentials.load_gemini_api_key(), "AIza-test-key")
+            self.assertIsNone(credentials.load_openai_api_key())
+            credentials.delete_gemini_api_key()
+            self.assertIsNone(credentials.load_gemini_api_key())
+
 
 if __name__ == "__main__":
     import unittest
