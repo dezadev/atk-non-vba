@@ -19,6 +19,7 @@ import tempfile
 import threading
 import webbrowser
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tkinter import END, EXTENDED, BooleanVar, DoubleVar, IntVar, Listbox, StringVar, Tk, filedialog, messagebox, ttk
@@ -29,6 +30,36 @@ APP_TITLE = "Toolkit Video & Audio (FFmpeg + yt-dlp)"
 VIDEO_EXTENSIONS = (("Video", "*.mp4 *.mkv *.mov *.avi *.webm *.m4v"), ("Semua file", "*.*"))
 AUDIO_EXTENSIONS = (("Audio", "*.mp3 *.wav *.aac *.m4a *.ogg *.flac"), ("Semua file", "*.*"))
 OUTPUT_EXTENSIONS = (("MP4", "*.mp4"), ("MKV", "*.mkv"), ("Semua file", "*.*"))
+
+
+def error_log_backup_directory() -> Path:
+    """Return a per-user directory for persistent error log backups."""
+    if os.name == "nt":
+        root = os.environ.get("LOCALAPPDATA")
+        base = Path(root) if root else Path.home() / "AppData" / "Local"
+    else:
+        root = os.environ.get("XDG_STATE_HOME")
+        base = Path(root) if root else Path.home() / ".local" / "state"
+    return base / "ToolkitVideoAudio" / "logs"
+
+
+def backup_error_log(log_lines: Sequence[str], directory: Path | None = None) -> Path:
+    """Write the most recent application log lines to a unique UTF-8 error file."""
+    backup_dir = directory or error_log_backup_directory()
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    created_at = datetime.now().astimezone()
+    path = backup_dir / f"error-{created_at.strftime('%Y%m%d-%H%M%S-%f')}.log"
+    lines = list(log_lines)[-500:]
+    if not lines:
+        lines = ["(log kosong)"]
+    contents = f"Backup error aplikasi - {created_at.isoformat()}\n\n" + "\n".join(lines) + "\n"
+    temp_path = path.with_suffix(".log.tmp")
+    try:
+        temp_path.write_text(contents, encoding="utf-8")
+        temp_path.replace(path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return path
 
 
 # Compatibility re-exports keep existing callers and the legacy Tk UI working.
@@ -427,7 +458,7 @@ class MergerApp:
     def _add_download_queue_item(self) -> None:
         url = self.playlist_url.get().strip()
         if not url:
-            messagebox.showerror("URL kosong", "Isi URL playlist YouTube terlebih dahulu.")
+            self._show_input_error("URL kosong", "Isi URL playlist YouTube terlebih dahulu.")
             return
         self.download_queue_items.append(DownloadItem(title=url, url=url))
         self._refresh_download_lists()
@@ -437,7 +468,7 @@ class MergerApp:
         try:
             command = self._build_playlist_probe_command()
         except ValueError as exc:
-            messagebox.showerror("Input download belum lengkap", str(exc))
+            self._show_input_error("Input download belum lengkap", str(exc))
             return
         self.progress_bar.configure(mode="indeterminate")
         self.progress_bar.start(10)
@@ -520,7 +551,7 @@ class MergerApp:
         try:
             command, expected_duration, cleanup_paths = self._build_ffmpeg_command()
         except ValueError as exc:
-            messagebox.showerror("Input belum lengkap", str(exc))
+            self._show_input_error("Input belum lengkap", str(exc))
             return
         self._set_progress(0)
         self.progress_bar.configure(mode="determinate")
@@ -535,7 +566,7 @@ class MergerApp:
         try:
             commands = self._build_playlist_download_commands()
         except ValueError as exc:
-            messagebox.showerror("Input download belum lengkap", str(exc))
+            self._show_input_error("Input download belum lengkap", str(exc))
             return
         self._set_progress(0)
         self.progress_bar.configure(mode="indeterminate")
@@ -670,6 +701,8 @@ class MergerApp:
                 if not stripped.startswith(("frame=", "fps=", "out_time_ms=", "progress=")):
                     output_lines.append(stripped)
             return_code = process.wait()
+        except Exception as exc:
+            output_lines.append(f"Tidak dapat menjalankan FFmpeg: {exc}")
         finally:
             for path in cleanup_paths:
                 path.unlink(missing_ok=True)
@@ -770,8 +803,10 @@ class MergerApp:
                 self.progress_bar.stop()
                 self.progress_bar.configure(mode="determinate")
                 self.status.set("Proses gagal. Lihat log.")
-                self._add_log(message.removeprefix("GAGAL::"))
-                messagebox.showerror("Gagal", self.log.item(self.log.get_children()[-1], "values")[0])
+                error_message = message.removeprefix("GAGAL::")
+                self._add_log(error_message)
+                self._backup_error_logs()
+                messagebox.showerror("Gagal", error_message)
         self.root.after(200, self._poll_log_queue)
 
     def _mark_download_done(self, payload: str) -> None:
@@ -798,6 +833,25 @@ class MergerApp:
     def _add_log(self, message: str) -> None:
         self.log.insert("", "end", values=(message,))
         self.log.yview_moveto(1)
+
+    def _backup_error_logs(self) -> Path | None:
+        lines = [
+            str(self.log.item(item, "values")[0])
+            for item in self.log.get_children()
+            if self.log.item(item, "values")
+        ]
+        try:
+            path = backup_error_log(lines)
+        except OSError as exc:
+            self._add_log(f"Gagal menyimpan backup log: {exc}")
+            return None
+        self._add_log(f"Backup log error disimpan: {path}")
+        return path
+
+    def _show_input_error(self, title: str, message: str) -> None:
+        self._add_log(f"{title}: {message}")
+        self._backup_error_logs()
+        messagebox.showerror(title, message)
 
 
 class SimpleVar:
@@ -1050,10 +1104,10 @@ class WebMergerApp:
                 failed.append(job.video.name)
         self._set_progress(100)
         if failed:
-            self.status = f"Selesai: {succeeded}/{total} pasangan berhasil. Gagal: {', '.join(failed)}."
+            self._fail(f"Selesai: {succeeded}/{total} pasangan berhasil. Gagal: {', '.join(failed)}.")
         else:
             self.status = f"Berhasil membuat {succeeded} file output."
-        self._add_log(self.status)
+            self._add_log(self.status)
 
     def _run_pair_merge_job(self, job: PairMergeJob, index: int, total: int) -> bool:
         startupinfo = None
@@ -1136,7 +1190,16 @@ class WebMergerApp:
     def _fail(self, message: str) -> None:
         with self.lock:
             self.status = "Proses gagal. Lihat log."
-        self._add_log(message)
+            self.logs.append(message)
+            snapshot = list(self.logs[-500:])
+        try:
+            path = backup_error_log(snapshot)
+        except OSError as exc:
+            with self.lock:
+                self.logs.append(f"Gagal menyimpan backup log: {exc}")
+            return
+        with self.lock:
+            self.logs.append(f"Backup log error disimpan: {path}")
 
     @property
     def log_queue(self):
@@ -1184,8 +1247,10 @@ class LocalWebHandler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length) or b"{}")
             self._route_post(urlparse(self.path).path, data)
         except ValueError as exc:
+            self.app_state._fail(str(exc))
             self._json(400, {"error": str(exc)})
         except Exception as exc:
+            self.app_state._fail(str(exc))
             self._json(500, {"error": str(exc)})
 
     def _route_post(self, path: str, data: dict[str, Any]) -> None:
