@@ -15,6 +15,7 @@ import re
 import random
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import webbrowser
@@ -32,24 +33,25 @@ AUDIO_EXTENSIONS = (("Audio", "*.mp3 *.wav *.aac *.m4a *.ogg *.flac"), ("Semua f
 OUTPUT_EXTENSIONS = (("MP4", "*.mp4"), ("MKV", "*.mkv"), ("Semua file", "*.*"))
 
 
+def application_directory() -> Path:
+    """Return the directory containing the script or packaged application."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
 def error_log_backup_directory() -> Path:
-    """Return a per-user directory for persistent error log backups."""
-    if os.name == "nt":
-        root = os.environ.get("LOCALAPPDATA")
-        base = Path(root) if root else Path.home() / "AppData" / "Local"
-    else:
-        root = os.environ.get("XDG_STATE_HOME")
-        base = Path(root) if root else Path.home() / ".local" / "state"
-    return base / "ToolkitVideoAudio" / "logs"
+    """Return the logs folder next to the script or packaged application."""
+    return application_directory() / "logs"
 
 
 def backup_error_log(log_lines: Sequence[str], directory: Path | None = None) -> Path:
-    """Write the most recent application log lines to a unique UTF-8 error file."""
+    """Write the complete application log to a unique UTF-8 error file."""
     backup_dir = directory or error_log_backup_directory()
     backup_dir.mkdir(parents=True, exist_ok=True)
     created_at = datetime.now().astimezone()
     path = backup_dir / f"error-{created_at.strftime('%Y%m%d-%H%M%S-%f')}.log"
-    lines = list(log_lines)[-500:]
+    lines = list(log_lines)
     if not lines:
         lines = ["(log kosong)"]
     contents = f"Backup error aplikasi - {created_at.isoformat()}\n\n" + "\n".join(lines) + "\n"
@@ -354,13 +356,21 @@ class MergerApp:
         log_frame.grid(row=start_row + 2, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
         log_frame.rowconfigure(0, weight=1)
         log_frame.columnconfigure(0, weight=1)
-        self.log = ttk.Treeview(log_frame, columns=("pesan",), show="headings", height=6, style="Treeview")
+        self.log = ttk.Treeview(
+            log_frame, columns=("pesan",), show="headings", height=6,
+            style="Treeview", selectmode="extended"
+        )
         self.log.heading("pesan", text="Log")
         self.log.grid(row=0, column=0, sticky="nsew")
+        self.log.bind("<Control-c>", self._copy_selected_log)
+        self.log.bind("<Control-C>", self._copy_selected_log)
         log_scroll_y = ttk.Scrollbar(log_frame, orient="vertical", command=self.log.yview)
         log_scroll_y.grid(row=0, column=1, sticky="ns")
         log_scroll_x = ttk.Scrollbar(log_frame, orient="horizontal", command=self.log.xview)
         log_scroll_x.grid(row=1, column=0, sticky="ew")
+        ttk.Button(log_frame, text="Salin log", command=self._copy_selected_log).grid(
+            row=1, column=1, sticky="e", padx=(8, 0)
+        )
         self.log.configure(yscrollcommand=log_scroll_y.set, xscrollcommand=log_scroll_x.set)
 
     def _file_row(self, parent: ttk.Frame, row: int, label: str, variable: StringVar, command) -> None:
@@ -834,6 +844,27 @@ class MergerApp:
         self.log.insert("", "end", values=(message,))
         self.log.yview_moveto(1)
 
+    def _copy_selected_log(self, _event=None) -> str:
+        selected = self.log.selection()
+        items = selected or self.log.get_children()
+        lines = [
+            str(self.log.item(item, "values")[0])
+            for item in items
+            if self.log.item(item, "values")
+        ]
+        if not lines:
+            self.status.set("Belum ada log untuk disalin.")
+            return "break"
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append("\n".join(lines))
+            self.root.update_idletasks()
+        except Exception as exc:
+            self.status.set(f"Gagal menyalin log: {exc}")
+            return "break"
+        self.status.set(f"{len(lines)} baris log disalin. Tekan Ctrl+V untuk menempel.")
+        return "break"
+
     def _backup_error_logs(self) -> Path | None:
         lines = [
             str(self.log.item(item, "values")[0])
@@ -1191,7 +1222,7 @@ class WebMergerApp:
         with self.lock:
             self.status = "Proses gagal. Lihat log."
             self.logs.append(message)
-            snapshot = list(self.logs[-500:])
+            snapshot = list(self.logs)
         try:
             path = backup_error_log(snapshot)
         except OSError as exc:
