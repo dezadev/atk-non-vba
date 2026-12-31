@@ -16,6 +16,7 @@ MAX_VIDEO_SECONDS = 2 * 60 * 60
 SEGMENT_SECONDS = 10 * 60
 SEGMENT_OVERLAP_SECONDS = 20
 OPENAI_MODEL = "gpt-6.3-astra"
+GEMINI_MODEL = "gemini-helium"
 
 
 def validate_youtube_url(url: str) -> str:
@@ -44,10 +45,10 @@ def parse_candidates(raw: str, offset: float, segment_duration: float) -> list[d
     try:
         payload = json.loads(text)
     except json.JSONDecodeError as exc:
-        raise ValueError("OpenAI mengembalikan hasil analisis dengan format yang tidak valid.") from exc
+        raise ValueError("Penyedia AI mengembalikan hasil analisis dengan format yang tidak valid.") from exc
     entries = payload.get("candidates", []) if isinstance(payload, dict) else payload
     if not isinstance(entries, list):
-        raise ValueError("Daftar kandidat momen dari OpenAI tidak valid.")
+        raise ValueError("Daftar kandidat momen dari penyedia AI tidak valid.")
     candidates: list[dict[str, Any]] = []
     for item in entries:
         if not isinstance(item, dict):
@@ -253,6 +254,95 @@ class OpenAIShortsService:
                     pass
 
 
+class GeminiShortsService:
+    """Analyze public YouTube videos through Gemini's direct URL video input."""
+
+    def __init__(self, api_key: str, progress: Callable[[str], None] | None = None) -> None:
+        if not api_key.strip():
+            raise ValueError("Masukkan API key Gemini di tab Video Pendek.")
+        self.api_key = api_key.strip()
+        self.progress = progress or (lambda _message: None)
+        self.work_dir: str | None = None
+
+    def analyze(self, url: str, clip_count: int, keywords: list[str]) -> dict[str, Any]:
+        url = validate_youtube_url(url)
+        if not 1 <= clip_count <= 20:
+            raise ValueError("Jumlah klip harus antara 1 sampai 20.")
+        keywords = [word.strip()[:80] for word in keywords if word.strip()][:20]
+        self.progress("Memeriksa metadata dan durasi video...")
+        ytdlp = find_ytdlp_command()
+        if not ytdlp:
+            raise RuntimeError("yt-dlp belum terpasang.")
+        runtime = find_youtube_js_runtime()
+        metadata_command = [*ytdlp]
+        if runtime:
+            metadata_command += ["--js-runtimes", runtime]
+        metadata_command += ["--no-warnings", "--no-playlist", "--skip-download", "--dump-single-json", url]
+        metadata_result = _run(metadata_command, timeout=120)
+        if metadata_result.returncode != 0:
+            raise RuntimeError(_clean_error(metadata_result.stderr or metadata_result.stdout))
+        try:
+            metadata = json.loads(metadata_result.stdout)
+            duration = float(metadata.get("duration", 0))
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            raise RuntimeError("Metadata video YouTube tidak bisa dibaca.") from exc
+        if duration <= 0:
+            raise RuntimeError("Durasi video tidak bisa dibaca.")
+        if duration > MAX_VIDEO_SECONDS:
+            raise ValueError("Durasi video maksimal 2 jam untuk analisis.")
+        title = str(metadata.get("title") or "video-youtube")[:160]
+        self.progress("Menganalisis URL video publik dengan Gemini...")
+        keyword_text = ", ".join(keywords) if keywords else "(tidak ada; pilih momen menarik secara umum)"
+        prompt = (
+            f'Analisis seluruh video "{title}" berdurasi {duration:.1f} detik. Kata kunci prioritas: {keyword_text}. '
+            f"Pilih maksimal {clip_count} momen menarik untuk video pendek bagi audiens campuran (podcast, wawancara, "
+            "gameplay, tutorial). Cari pembuka kuat, reaksi, humor, insight, aksi penting, atau hasil jelas. "
+            "Setiap rentang harus punya konteks utuh, mulai dan selesai natural, berdurasi 15 sampai 60 detik. "
+            "Prioritaskan kata kunci yang benar-benar terdengar/terlihat; jangan mengarang kejadian. Skor 0-100 "
+            "adalah perkiraan daya tarik, bukan jaminan viral. Timestamp start_seconds/end_seconds harus relatif "
+            "terhadap awal video. Balas hanya JSON {candidates:[{start_seconds,end_seconds,title,reason,"
+            "keywords_matched,score}]}. Pastikan timestamp kandidat berada di dalam video."
+        )
+        try:
+            from google import genai
+        except ImportError as exc:
+            raise RuntimeError("Paket google-genai belum terpasang. Jalankan pip install -r requirements.txt.") from exc
+        try:
+            client = genai.Client(api_key=self.api_key, http_options={"timeout": 900_000})
+            response = client.interactions.create(
+                model=GEMINI_MODEL,
+                input=[{"type": "video", "uri": url}, {"type": "text", "text": prompt}],
+            )
+        except Exception as exc:
+            raise RuntimeError("Analisis Gemini gagal: " + _clean_error(str(exc))) from exc
+        candidates = parse_candidates(str(getattr(response, "output_text", "") or ""), 0, duration)
+        ranked = sorted(candidates, key=lambda item: item["score"], reverse=True)
+        selected: list[dict[str, Any]] = []
+        for candidate in ranked:
+            if not any(candidate["start_seconds"] < item["end_seconds"] and candidate["end_seconds"] > item["start_seconds"] for item in selected):
+                candidate["id"] = f"clip-{len(selected) + 1}"
+                selected.append(candidate)
+                if len(selected) >= clip_count:
+                    break
+        if not selected:
+            raise RuntimeError("Gemini tidak menemukan kandidat klip yang valid.")
+        work_dir = Path(tempfile.mkdtemp(prefix="atk-shorts-"))
+        self.work_dir = str(work_dir)
+        source_template = str(work_dir / "source.%(ext)s")
+        self.progress("Mengunduh sumber video 360p untuk pratinjau dan ekspor...")
+        download_command = [*ytdlp]
+        if runtime:
+            download_command += ["--js-runtimes", runtime]
+        download_command += ["--no-warnings", "--no-playlist", "--format", "bv*[height<=360]+ba/b[height<=360]/best[height<=360]", "--merge-output-format", "mp4", "--output", source_template, url]
+        download_result = _run(download_command, timeout=max(600, min(3600, int(duration * 3))))
+        if download_result.returncode != 0:
+            raise RuntimeError(_clean_error(download_result.stderr or download_result.stdout))
+        sources = [path for path in work_dir.glob("source.*") if path.is_file()]
+        if not sources:
+            raise RuntimeError("yt-dlp selesai tetapi file video tidak ditemukan.")
+        return {"title": title, "duration": duration, "source_path": str(sources[0]), "work_dir": str(work_dir), "candidates": selected}
+
+
 
 def export_short_clips(
     source_path: str,
@@ -305,5 +395,6 @@ def cleanup_work_directory(work_dir: str | None) -> None:
 
 def _clean_error(message: str) -> str:
     cleaned = re.sub(r"sk-[A-Za-z0-9_-]{12,}", "[API key disembunyikan]", str(message))
+    cleaned = re.sub(r"AIza[A-Za-z0-9_-]{20,}", "[API key disembunyikan]", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned[-1200:] or "Tidak ada detail error."
