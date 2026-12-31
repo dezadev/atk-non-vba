@@ -223,19 +223,23 @@ class VideoAudioMergerTests(TestCase):
         self.assertEqual(items[0], merger.DownloadItem("Song One", "https://www.youtube.com/watch?v=abc"))
         self.assertEqual(items[1], merger.DownloadItem("Song Two", "https://youtu.be/def"))
 
+    def test_error_log_backup_directory_is_next_to_application(self):
+        self.assertEqual(
+            merger.error_log_backup_directory(),
+            Path(merger.__file__).resolve().parent / "logs",
+        )
+
     def test_backup_error_log_writes_recent_messages_to_unique_file(self):
         with TemporaryDirectory() as temporary_directory:
             directory = Path(temporary_directory)
-            backup = merger.backup_error_log(
-                ["loaded", "download started", "HTTP Error 403"],
-                directory=directory,
-            )
+            log_lines = [f"log-{index}" for index in range(600)]
+            backup = merger.backup_error_log(log_lines, directory=directory)
 
             self.assertTrue(backup.is_file())
             self.assertEqual(backup.parent, directory)
             content = backup.read_text(encoding="utf-8")
-            self.assertIn("download started", content)
-            self.assertIn("HTTP Error 403", content)
+            self.assertIn("log-0", content)
+            self.assertIn("log-599", content)
 
     def test_web_failure_saves_a_log_backup(self):
         app = merger.WebMergerApp.__new__(merger.WebMergerApp)
@@ -261,6 +265,8 @@ class VideoAudioMergerTests(TestCase):
         self.assertEqual(merger.WEB_INDEX_HTML, load_asset("index.html"))
         self.assertEqual(merger.WEB_APP_JS, load_asset("app.js"))
         self.assertIn('/static/style.css', merger.WEB_INDEX_HTML)
+        self.assertIn('onclick="copyLog()"', merger.WEB_INDEX_HTML)
+        self.assertIn("async function copyLog()", merger.WEB_APP_JS)
 
     def test_pair_output_paths_use_video_names_and_avoid_collisions(self):
         pairs = [
