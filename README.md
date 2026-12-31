@@ -137,9 +137,9 @@ UI Tkinter lama masih tersedia sebagai fallback bila diperlukan:
 python video_audio_merger.py --legacy-tk
 ```
 
-### Backup Log Error
+### Log dan Backup Error
 
-Jika proses gagal, aplikasi menyimpan salinan hingga 500 baris log terakhir sebagai file `.log` terpisah. Di Windows, file disimpan di `%LOCALAPPDATA%\\ToolkitVideoAudio\\logs`; di macOS/Linux, file disimpan di `~/.local/state/ToolkitVideoAudio/logs` (atau `$XDG_STATE_HOME/ToolkitVideoAudio/logs` jika variabel tersebut diatur). Aplikasi juga menampilkan lokasi backup pada log setelah file berhasil disimpan.
+Pilih baris log lalu tekan `Ctrl+C`, atau klik **Salin log** untuk menyalin log yang terlihat; tempel dengan `Ctrl+V`. Jika proses gagal, aplikasi menyimpan seluruh log sesi ke file `.log` bertimestamp di folder `logs` yang dibuat di samping script atau executable aplikasi. Aplikasi mencatat lokasi file backup di panel log setelah penyimpanan berhasil.
 
 ### Catatan Output
 
