@@ -41,8 +41,6 @@ def save_openai_api_key(api_key: str) -> None:
 
 def delete_openai_api_key() -> None:
     keyring = _keyring_module()
-    try:
-        keyring.delete_password(_SERVICE_NAME, _OPENAI_USERNAME)
-    except Exception as exc:
-        if "not found" not in str(exc).lower() and "password was not found" not in str(exc).lower():
-            raise
+    if keyring.get_password(_SERVICE_NAME, _OPENAI_USERNAME) is None:
+        return
+    keyring.delete_password(_SERVICE_NAME, _OPENAI_USERNAME)
