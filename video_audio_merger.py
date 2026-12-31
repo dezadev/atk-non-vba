@@ -95,10 +95,14 @@ from atk.models import DownloadItem, MediaInfo, MediaPair, PairMergeJob
 from atk.tools import ensure_recent_ytdlp, find_ytdlp_command, find_youtube_js_runtime
 from atk.credentials import (
     delete_openai_api_key as delete_saved_openai_api_key,
+    delete_gemini_api_key as delete_saved_gemini_api_key,
+    load_gemini_api_key,
     load_openai_api_key,
+    save_gemini_api_key as store_gemini_api_key,
     save_openai_api_key as store_openai_api_key,
 )
 from atk.shorts import (
+    GeminiShortsService,
     OpenAIShortsService,
     cleanup_work_directory,
     export_short_clips,
@@ -940,6 +944,7 @@ class WebMergerApp:
         self.logs: list[str] = []
         self.lock = threading.Lock()
         self.openai_api_key = load_openai_api_key()
+        self.gemini_api_key = load_gemini_api_key()
         self.short_output_dir = SimpleVar(str(Path.home() / "Downloads" / "VideoPendek"))
         self.short_video: dict[str, Any] = {
             "status": "idle",
@@ -991,6 +996,8 @@ class WebMergerApp:
                     **self.short_video,
                     "analysis_id": self.short_analysis_id,
                     "api_key_configured": bool(self.openai_api_key),
+                    "provider": getattr(self, "short_provider", "gemini"),
+                    "gemini_api_key_configured": bool(self.gemini_api_key),
                     "output_dir": self.short_output_dir.get(),
                     "candidates": [dict(item) for item in self.short_video.get("candidates", [])],
                 },
@@ -1274,7 +1281,19 @@ class WebMergerApp:
             self.openai_api_key = None
         self._add_log("OpenAI API key dihapus dari Windows Credential Manager.")
 
-    def analyze_shorts(self, url: str, clip_count: int, keywords: str | Sequence[str]) -> None:
+    def save_gemini_key(self, key: str) -> None:
+        store_gemini_api_key(key)
+        with self.lock:
+            self.gemini_api_key = key.strip()
+        self._add_log("Gemini API key tersimpan di Windows Credential Manager.")
+
+    def clear_gemini_key(self) -> None:
+        delete_saved_gemini_api_key()
+        with self.lock:
+            self.gemini_api_key = None
+        self._add_log("Gemini API key dihapus dari Windows Credential Manager.")
+
+    def analyze_shorts(self, url: str, clip_count: int, keywords: str | Sequence[str], provider: str = "gemini") -> None:
         clean_url = validate_youtube_url(url)
         try:
             count = int(clip_count)
@@ -1289,9 +1308,12 @@ class WebMergerApp:
         if len(terms) > 20:
             raise ValueError("Maksimal 20 kata kunci.")
         with self.lock:
-            api_key = self.openai_api_key
+            provider = provider.lower().strip()
+            if provider not in ("gemini", "openai"):
+                raise ValueError("Pilih Gemini atau OpenAI sebagai penyedia analisis.")
+            api_key = self.gemini_api_key if provider == "gemini" else self.openai_api_key
             if not api_key:
-                raise ValueError("Simpan API key OpenAI sebelum memulai analisis.")
+                raise ValueError(f"Simpan API key {provider.title()} sebelum memulai analisis.")
             if self.short_video.get("status") in ("downloading", "analyzing", "exporting"):
                 raise ValueError("Tunggu proses Video Pendek yang sedang berjalan.")
             old_work_dir = self.short_work_dir
@@ -1304,11 +1326,12 @@ class WebMergerApp:
                 "candidates": [],
                 "title": "",
                 "duration": 0,
+                "provider": provider,
             }
         cleanup_work_directory(old_work_dir)
         threading.Thread(
             target=self._run_shorts_analysis,
-            args=(api_key, clean_url, count, terms),
+            args=(api_key, clean_url, count, terms, provider),
             daemon=True,
         ).start()
 
@@ -1316,8 +1339,8 @@ class WebMergerApp:
         with self.lock:
             self.short_video["message"] = message
 
-    def _run_shorts_analysis(self, api_key: str, url: str, count: int, keywords: list[str]) -> None:
-        service = OpenAIShortsService(api_key, progress=self._shorts_progress)
+    def _run_shorts_analysis(self, api_key: str, url: str, count: int, keywords: list[str], provider: str = "gemini") -> None:
+        service = (GeminiShortsService if provider == "gemini" else OpenAIShortsService)(api_key, progress=self._shorts_progress)
         try:
             result = service.analyze(url, count, keywords)
             with self.lock:
@@ -1330,6 +1353,7 @@ class WebMergerApp:
                     "candidates": result["candidates"],
                     "title": result["title"],
                     "duration": result["duration"],
+                    "provider": provider,
                 }
             self._add_log(f"Analisis momen selesai untuk: {result['title']}")
         except Exception as exc:
@@ -1485,11 +1509,16 @@ class LocalWebHandler(BaseHTTPRequestHandler):
             app.save_openai_key(str(data.get("key", "")))
         elif path == "/api/clear_openai_key":
             app.clear_openai_key()
+        elif path == "/api/save_gemini_key":
+            app.save_gemini_key(str(data.get("key", "")))
+        elif path == "/api/clear_gemini_key":
+            app.clear_gemini_key()
         elif path == "/api/analyze_shorts":
             app.analyze_shorts(
                 str(data.get("url", "")),
                 data.get("clip_count", 5),
                 str(data.get("keywords", "")),
+                str(data.get("provider", "gemini")),
             )
         elif path == "/api/export_shorts":
             app.export_shorts(data.get("ids", []), str(data.get("output_dir", "")))
