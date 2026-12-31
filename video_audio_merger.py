@@ -91,7 +91,7 @@ from atk.media.pairing import (
 from atk.models import DownloadItem, MediaInfo, MediaPair, PairMergeJob
 
 
-from atk.tools import find_ytdlp_command, find_youtube_js_runtime
+from atk.tools import ensure_recent_ytdlp, find_ytdlp_command, find_youtube_js_runtime
 from atk.web.assets import load_asset
 
 
@@ -724,6 +724,12 @@ class MergerApp:
             self.log_queue.put(f"GAGAL::{error}")
 
     def _run_playlist_downloads(self, commands: Sequence[tuple[DownloadItem, list[str]]]) -> None:
+        self.log_queue.put("LOG::Memeriksa versi yt-dlp sebelum mengunduh playlist...")
+        try:
+            ensure_recent_ytdlp()
+        except Exception as exc:
+            self.log_queue.put(f"GAGAL::Pembaruan yt-dlp gagal: {exc}")
+            return
         for item, command in commands:
             ok = self._run_playlist_download(item, command)
             if not ok:
@@ -1174,6 +1180,12 @@ class WebMergerApp:
         return False
 
     def _run_playlist_downloads(self, commands: Sequence[tuple[DownloadItem, list[str]]]) -> None:
+        self._add_log("Memeriksa versi yt-dlp sebelum mengunduh playlist...")
+        try:
+            ensure_recent_ytdlp()
+        except Exception as exc:
+            self._fail(f"Pembaruan yt-dlp gagal: {exc}")
+            return
         for item, command in commands:
             if not self._run_playlist_download(item, command):
                 return
